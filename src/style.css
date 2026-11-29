@@ -235,7 +235,9 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--accent); ou
 .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .actions button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 10px 6px; line-height: 1.4; }
 .actions button span { font-size: 24px; }
-.actions button b { font-weight: 400; }
+.actions button b { font-weight: 400; max-width: 100%; overflow-wrap: anywhere; }
+/* En escritorio el panel de cuidados es angosto: "Alimentar" rozaba el borde del botón. */
+@media (min-width: 561px) { .actions button { padding-inline: 3px; font-size: 9px; } }
 .feedback { font-size: 20px; color: var(--muted); min-height: 22px; margin: 16px 0 10px; }
 .mode-panel { display: grid; gap: 14px; padding: 14px; background: #d4ebf3; border: 3px solid var(--ink); font-size: 20px; }
 .mode-panel p { margin: 0; }
@@ -558,7 +560,8 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--accent); ou
 /* ---------- Despensa ---------- */
 .pantry-gifts { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 8px; }
 .pantry-gifts > span:nth-child(2) { flex: 1; }
-.pantry-gifts .primary { white-space: nowrap; }
+.pantry-gifts .primary { white-space: nowrap; max-width: 100%; }
+.pantry-gifts > span:nth-child(2) { min-width: 0; }
 
 /* ---------- Competencia por temporadas ---------- */
 .season-banner { display: flex; gap: 12px; align-items: flex-start; width: 100%; margin-bottom: 12px; }
@@ -581,6 +584,8 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--accent); ou
 
 @media (max-width: 560px) {
   .pantry-gifts { flex-wrap: wrap; }
+  /* El botón de abrir regalo pasa a su propia fila, a lo ancho y con el texto que se parte si hace falta. */
+  .pantry-gifts .primary { width: 100%; white-space: normal; padding-inline: 10px; font-size: 11px; }
   .choice { font-size: 18px; padding: 6px 10px; }
 }
 
@@ -619,9 +624,11 @@ button:focus-visible, input:focus-visible { outline: 4px solid var(--accent); ou
 .extra-button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 64px; padding: 6px 4px; color: var(--ink); }
 .extra-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; background: var(--panel-2); border: 3px solid var(--ink); }
 .extra-icon img { width: 26px; height: 26px; image-rendering: pixelated; }
-.extra-button b { font-weight: 400; font-size: 8px; line-height: 1.4; white-space: nowrap; }
+.extra-button b { font-weight: 400; font-size: 8px; line-height: 1.4; max-width: 100%; text-align: center; }
 @media (max-width: 560px) {
-  .extra-button { flex-direction: row; min-height: 0; padding: 4px 6px; }
+  /* Icono arriba y texto abajo: en fila, "Accesorios", "Mi espacio" y "Billetera" se salían del cuadro. */
+  .extra-button { flex-direction: column; min-height: 0; min-width: 0; gap: 4px; padding: 6px 2px; }
+  .extra-button b { font-size: 7px; white-space: normal; overflow-wrap: anywhere; }
   .extra-icon { width: 30px; height: 30px; }
   .extra-icon img { width: 24px; height: 24px; }
 }
