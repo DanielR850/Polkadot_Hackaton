@@ -1,0 +1,16 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { chromium } from 'playwright-core';
+const ROOT = process.argv[2];
+const server = spawn('node node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5187 --strictPort', { cwd: ROOT, shell: true });
+await new Promise((res) => server.stdout.on('data', (d) => /ready in/.test(d.toString()) && res()));
+const b = await chromium.launch({ channel: 'chrome', headless: true });
+const p = await b.newPage({ viewport: { width: 360, height: 800 } });
+const now = Date.now();
+await p.addInitScript(([k, v]) => localStorage.setItem(k, v), ['tamagotchi-polkadot-pet-v2', JSON.stringify({ version: 2, petId: 0, name: 'Ajolotito', bornAt: now - 3600_000, updatedAt: now, needs: { hunger: 80, thirst: 80, energy: 80, happiness: 80, cleanliness: 80 }, sleeping: false, diedAt: null, lifeHours: 7, peaceful: false, variant: null })]);
+await p.goto('http://127.0.0.1:5187');
+await p.waitForSelector('.game-screen:not([hidden])');
+await p.waitForTimeout(1500);
+await p.locator('.extras').scrollIntoViewIfNeeded();
+await p.screenshot({ path: process.argv[3] });
+await b.close();
+spawnSync('taskkill', ['/pid', String(server.pid), '/T', '/F']);

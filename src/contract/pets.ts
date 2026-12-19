@@ -13,6 +13,9 @@ export interface Mascota {
   nivel: number; xp: number; viva: boolean; etapa: number; duracion: number; muerte: number;
   /** Cuándo se durmió (segundos Unix); 0 = despierta. Solo con PolkaPets v4. */
   durmiendoDesde: number;
+  /** Dificultad elegida al adoptar (1, 7 o 12 h) y modo (0 Pacífico, 1 Competencia). */
+  horas: number;
+  modo: number;
 }
 export interface FilaRanking { tokenId: bigint; dueno: Hex; nombre: string; especie: number; duracion: number; viva: boolean }
 const numero = (value: unknown) => Number(value ?? 0);
@@ -25,6 +28,7 @@ export function decodeMascota(raw: unknown): Mascota {
     hambre: numero(o.hambre), sed: numero(o.sed), energia: numero(o.energia), felicidad: numero(o.felicidad),
     limpieza: numero(o.limpieza), nivel: numero(o.nivel), xp: numero(o.xp), viva: Boolean(o.viva),
     etapa: numero(o.etapa), duracion: numero(o.duracion), muerte: numero(o.muerte), durmiendoDesde: numero(o.durmiendoDesde),
+    horas: numero(o.horas), modo: numero(o.modo),
   };
 }
 export function decodeRanking(raw: unknown): FilaRanking[] {
@@ -273,7 +277,9 @@ export async function adoptar(
   const antes = new Set((await mascotasDe(cuenta)).map(String));
   if ((await versionPets()) >= 2) {
     const o = opciones ?? { horas: 7, modo: 0 };
-    const conColor = (await versionPets()) >= 3 && (o.variante ?? 0) > 0;
+    // Con v3+ siempre se manda la versión de 5 argumentos (0 = color original): el SDK del Host solo
+    // conoce una de las dos sobrecargas de `mint` y con 4 argumentos fallaba ("ABI encoding … mismatch").
+    const conColor = (await versionPets()) >= 3;
     await escribir(firmante, {
       functionName: "mint",
       args: conColor ? [nombre.trim(), especie, o.horas, o.modo, o.variante ?? 0] : [nombre.trim(), especie, o.horas, o.modo],

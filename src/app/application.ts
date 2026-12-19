@@ -80,8 +80,10 @@ let drawStyle: 'original' | 'pixel' = (() => { try { return localStorage.getItem
 type Screen = 'start' | 'select' | 'mint' | 'game';
 
 let pet: PetState | null = loadPet();
+// Las partidas locales guardadas en modo Pacífico (inmortal) pasan a ser mortales: ya no existe ese modo.
+if (pet?.peaceful && !loadNft()) { pet = { ...pet, peaceful: false }; savePet(pet); }
 let nft: PetNft | null = pet ? loadNft() : null;
-/** Reglas de la partida: dificultad (horas sin cuidados) y modo (Pacífico no muere). */
+/** Reglas de la partida: dificultad (horas sin cuidados). Toda mascota puede morir si se descuida. */
 let config = configForPet(pet, speed);
 /** Color, dificultad y modo elegidos para la mascota nueva. */
 let draftChoice: PetChoice = { variant: null, lifeHours: 7 };
@@ -108,7 +110,8 @@ let draftName = '';
 /** Modo elegido en el paso 3 (con cartera). Por defecto, ranking si el leaderboard existe. */
 /** Hay dónde registrar una partida de Competencia: temporadas (v2) o el ranking v1. */
 const recordAvailable = () => RANKING_ADDRESS !== null || TEMPORADAS_ADDRESS !== null;
-let draftMode: NftMode = recordAvailable() ? 'ranking' : 'passive';
+/** Toda mascota con cartera es mortal: ya no hay modo Pacífico. */
+let draftMode: NftMode = 'ranking';
 
 /** Modo de la partida: sin cartera es 'local'; con NFT, el que se eligió al adoptar. */
 type PlayMode = 'local' | NftMode;
@@ -159,8 +162,8 @@ const selectScreen = createSelectScreen((petId, choice) => {
 
 /** Crea la partida local y entra a la habitación, con o sin NFT. */
 function startGame(minted: PetNft | null) {
-  // Sin cartera es Pacífico ("tu mundo"); con NFT, el modo que se eligió al adoptar.
-  const peaceful = minted ? minted.mode === 'passive' : true;
+  // Toda mascota puede morir si se descuida, con o sin cartera (ya no hay modo Pacífico).
+  const peaceful = false;
   pet = createPet(draftPetId, draftName, Date.now(), { lifeHours: draftChoice.lifeHours, peaceful, variant: draftChoice.variant });
   config = configForPet(pet, speed);
   savePet(pet);
@@ -182,7 +185,7 @@ function startGame(minted: PetNft | null) {
 let minted: PetNft | null = null;
 
 const mintScreen = createMintScreen({
-  setMode: (mode) => { if (!mintBusy && (mode === 'passive' || competitionState().available)) { draftMode = mode; syncConnected(); } },
+  setMode: () => { /* un solo modo: la mascota puede morir */ },
   connect: (walletId) => void connectWallet(walletId),
   retry: () => void prepareMint(),
   mint: () => void mintNft(),
@@ -267,7 +270,6 @@ function competitionState(): { available: boolean; note: string } {
 function syncConnected() {
   if (!mintAccount) return;
   const competition = competitionState();
-  if (!competition.available && draftMode === 'ranking') draftMode = 'passive';
   // Cualquier especie se puede adoptar: si el contrato no la admite, el mint usa el comodín (0).
   mintScreen.sync({
     step: 'connected', via: mintAccount.via, address: mintAccount.address, inHost: mintAccount.inHost,
@@ -285,7 +287,7 @@ async function mintNft() {
     // Con PolkaPets v2 la dificultad y el modo quedan en el NFT; con v1 solo nombre y especie.
     // Con v3 el color elegido también se guarda en el NFT (0 = original).
     const variantIndex = variantsOf(draftPetId).findIndex((v) => v.id === draftChoice.variant) + 1;
-    const options = versions.pets >= 2 ? { lifeHours: draftChoice.lifeHours, peaceful: draftMode === 'passive', variantIndex } : undefined;
+    const options = versions.pets >= 2 ? { lifeHours: draftChoice.lifeHours, peaceful: false, variantIndex } : undefined;
     const tokenId = await minter.mint(draftName, draftPetId, (progress) => {
       mintScreen.sync({ step: 'minting', inHost: account.inHost, progress });
     }, options);
@@ -307,7 +309,7 @@ function showNftNote() {
   const mode = playMode();
   if (mode === 'ranking') gameScreen.setNote(`Competencia · NFT #${nft!.tokenId}`, 'Cada cuidado lleva firma. Si se te muere, registra su tiempo en la temporada.');
   else if (mode === 'passive') gameScreen.setNote(`Pacífico · NFT #${nft!.tokenId}`, 'Cada cuidado lleva firma. Aquí no se muere: si lo descuidas, se enferma.');
-  else gameScreen.setNote('Pacífico, sin cartera.', 'Tu mundo: se guarda en este aparato, es gratis y no se muere.');
+  else gameScreen.setNote('Sin cartera.', 'Práctica en este aparato: es gratis y no compite, pero si la descuidas se muere.');
   gameScreen.setRankingVisible(mode === 'ranking');
   gameScreen.setBadge(badgeText());
 }
@@ -315,7 +317,7 @@ function showNftNote() {
 /** "⚔️ Competencia · 7 h · Dorado". */
 function badgeText(): string {
   if (!pet) return '';
-  const mode = pet.peaceful ? 'Pacífico' : 'Competencia';
+  const mode = pet.peaceful ? 'Pacífico' : nft ? 'Competencia' : 'Sin cartera';
   const hours = pet.lifeHours ? `${pet.lifeHours} h` : '';
   const color = findVariant(pet.petId, pet.variant)?.name ?? '';
   return [mode, hours, color].filter(Boolean).join(' · ');
@@ -811,10 +813,15 @@ const seasonDialog = createSeasonDialog({
     const toRow = (r: { tokenId: bigint; dueno: string; nombre: string; especie: number; horas: number; duracion: number }): SeasonRow => ({
       id: r.tokenId.toString(), name: r.nombre, petId: r.especie, hours: r.horas, aliveMs: r.duracion * 1000, mine: me !== '' && r.dueno.toLowerCase() === me,
     });
-    const [rows, champions, admin] = await Promise.all([m.seasonRows(s.semana), m.champions(), m.admin()]);
+    const [rows, live, champions, admin] = await Promise.all([
+      m.seasonRows(s.semana),
+      // La vista en vivo no debe romper la competencia si falla la lectura: se cae a los registros.
+      m.liveSeason(s.abre).catch((error) => { console.warn('[polkapets] competencia en vivo', error); return []; }),
+      m.champions(), m.admin(),
+    ]);
     return {
       week: s.semana, open: s.abierta, paused: s.pausada, opensAt: s.abre, closesAt: s.cierra,
-      rows: rows.map(toRow), champions: champions.map((c) => ({ week: c.semana, podium: c.podio.map(toRow) })),
+      rows: rows.map(toRow), live: live.map((r) => ({ ...toRow(r), alive: r.viva })), champions: champions.map((c) => ({ week: c.semana, podium: c.podio.map(toRow) })),
       pendingClose: admin.pendingClose,
     };
   },
@@ -1248,6 +1255,7 @@ async function syncFromChain(): Promise<void> {
     const c = await m.chainPet(BigInt(nft.tokenId));
     if (!pet || !nft) return;
     const now = Date.now();
+    const wasDead = pet.diedAt !== null;
     pet = {
       ...pet,
       bornAt: c.bornAt * 1000,
@@ -1257,12 +1265,31 @@ async function syncFromChain(): Promise<void> {
       diedAt: c.alive ? null : (c.diedAt > 0 ? c.diedAt * 1000 : now),
     };
     savePet(pet);
+    if (!wasDead && pet.diedAt !== null) announceDeath(now);
     await refreshCoins();
     render();
   } catch (error) {
     console.warn('[polkapets] sincronizar con la cadena', error);
   }
 }
+
+/** La cadena dice que murió: se ve al instante (panel, mensaje y aviso) y se ofrece guardar su tiempo. */
+function announceDeath(now: number) {
+  if (!pet) return;
+  bathing = false;
+  action = null;
+  gameScreen.say(sayAs(pet.name, 'starved', now));
+  gameScreen.showToast(`${pet.name} murió. Vivió ${formatDuration(ageMs(pet, now))}.`);
+  openRecord(true);
+}
+
+/** true si la cuenta local la dará por muerta en el próximo minuto. */
+function nearDeath(now: number): boolean {
+  if (!pet || pet.diedAt !== null || !config.canDie) return false;
+  return isDead(pet, now + 60_000, config);
+}
+
+let lastDeathSync = 0;
 
 /** Lee los pesitos del contrato (si los lleva) y los muestra. */
 async function refreshCoins(): Promise<void> {
@@ -1327,6 +1354,8 @@ function render() {
 function tick() {
   if (!pet || screen !== 'game') return;
   const now = Date.now();
+  // Con NFT la muerte la decide el contrato: cerca del final se le pregunta cada 5 s, sin esperar al ciclo de 45 s.
+  if (onChain() && nearDeath(now) && now - lastDeathSync > 5_000) { lastDeathSync = now; void syncFromChain(); }
   const checked = markDeadIfNeeded(pet, now, config);
   if (checked !== pet) {
     pet = checked;
@@ -1401,7 +1430,7 @@ if (params.get('admin') === '1') {
   showScreen(pet ? 'game' : 'start');
   // Con NFT se averigua en segundo plano qué contratos hay y se trae el estado verdadero de la cadena.
   if (nft) void ensureChainInfo().then(() => syncFromChain());
-  window.setInterval(() => { if (document.visibilityState === 'visible') void syncFromChain(); }, 45_000);
+  window.setInterval(() => { if (document.visibilityState === 'visible') void syncFromChain(); }, 15_000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') void syncFromChain(); });
   // Murió en una sesión anterior y nunca se preguntó: se pregunta ahora (solo con NFT).
   if (pet && pet.diedAt !== null && nft && !nft.asked) openRecord(true);
@@ -1450,7 +1479,7 @@ const walletDialog = createWalletDialog({
     };
   },
   save: (address) => new Promise<void>((resolve, reject) => {
-    if (!onChain()) { reject(new Error('Juega con cartera (modo Pacífico o Competencia) para guardar tu wallet de cobro.')); return; }
+    if (!onChain()) { reject(new Error('Juega con cartera para guardar tu wallet de cobro.')); return; }
     if (signBusy || pendingSign) { reject(new Error('Espera a que termine la firma en curso.')); return; }
     signedAction('Guardar tu wallet de cobro', async (m, _tokenId, onStep) => { await m.payouts.save(address, onStep); },
       resolve, () => reject(new Error('Cancelaste la firma: no se guardó nada.')));
